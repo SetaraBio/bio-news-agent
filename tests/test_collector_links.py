@@ -1,6 +1,8 @@
 """Feed URL resolution through the real parser with an in-memory HTTP response."""
 
+import gzip
 from datetime import datetime, timezone
+from urllib.error import HTTPError
 from xml.sax.saxutils import quoteattr
 
 import pytest
@@ -152,3 +154,107 @@ def test_feed_size_limit_still_reports_a_fetch_failure(monkeypatch):
     assert stats["feeds_failed"] == 1
     assert stats["feeds_succeeded"] == stats["items_collected"] == 0
     assert "exceeded max size (10 bytes)" in stats["feed_errors"][0]["error"]
+
+
+_FEED_URL = "https://publisher.example/feed"
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_gzip_compressed_feed_is_decompressed(monkeypatch, declared):
+    headers = {"Content-Type": "application/xml"}
+    if declared:
+        headers["Content-Encoding"] = "gzip"
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body, headers=headers)})
+
+    assert [item["link"] for item in items] == ["https://publisher.example/story"]
+    assert stats["feeds_failed"] == 0
+
+
+def test_gzip_feed_from_the_fallback_user_agent_request_is_decompressed(monkeypatch):
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))
+    user_agents = []
+
+    def open_response(request, timeout):
+        user_agents.append(request.get_header("User-agent"))
+        if len(user_agents) == 1:
+            raise HTTPError(request.full_url, 403, "Forbidden", {}, None)
+        return _Response(body)
+
+    monkeypatch.setattr(collector, "_now", lambda: _NOW)
+    monkeypatch.setattr(collector, "RSS_MAX_WORKERS", 1)
+    monkeypatch.setattr(
+        collector, "_load_feeds", lambda: {_FEED_URL: {"source": "Gated", "category": "All"}}
+    )
+    monkeypatch.setattr(collector, "urlopen", open_response)
+
+    items, stats = collector.collect_items_with_stats()
+
+    assert user_agents == [collector.RSS_USER_AGENT, collector.RSS_FALLBACK_USER_AGENT]
+    assert [item["link"] for item in items] == ["https://publisher.example/story"]
+    assert stats["feeds_failed"] == 0
+
+
+def test_gzip_feed_that_expands_past_the_size_limit_is_rejected(monkeypatch):
+    monkeypatch.setattr(collector, "RSS_MAX_FEED_BYTES", 2_000)
+    body = gzip.compress(b"<rss>" + b"x" * 50_000 + b"</rss>")
+    assert len(body) < 2_000
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert items == []
+    assert stats["feeds_failed"] == 1
+    assert "exceeded max size" in stats["feed_errors"][0]["error"]
+
+
+def test_multi_member_gzip_feed_is_read_in_full(monkeypatch):
+    feed = _feed("https://publisher.example/story", kind="rss")
+    body = gzip.compress(feed[:40]) + gzip.compress(feed[40:])
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert [item["link"] for item in items] == ["https://publisher.example/story"]
+    assert stats["feeds_failed"] == 0
+
+
+def test_truncated_gzip_feed_is_a_feed_failure(monkeypatch):
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))[:-12]
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert items == []
+    assert stats["feeds_failed"] == 1
+    assert stats["feed_errors"][0]["error"]
+
+
+def test_gzip_decompression_is_bounded_by_the_size_limit(monkeypatch):
+    read_sizes = []
+
+    class SpyGzipFile(gzip.GzipFile):
+        def read(self, size=-1):
+            read_sizes.append(size)
+            return super().read(size)
+
+    monkeypatch.setattr(collector.gzip, "GzipFile", SpyGzipFile)
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))
+
+    _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert read_sizes == [collector.RSS_MAX_FEED_BYTES + 1]
+
+
+def test_feed_error_without_a_message_reports_its_type(monkeypatch):
+    def open_response(request, timeout):
+        raise ValueError()
+
+    monkeypatch.setattr(collector, "_now", lambda: _NOW)
+    monkeypatch.setattr(collector, "RSS_MAX_WORKERS", 1)
+    monkeypatch.setattr(
+        collector, "_load_feeds", lambda: {_FEED_URL: {"source": "Quiet", "category": "All"}}
+    )
+    monkeypatch.setattr(collector, "urlopen", open_response)
+
+    _items, stats = collector.collect_items_with_stats()
+
+    assert stats["feed_errors"] == [{"source": "Quiet", "error": "ValueError"}]
