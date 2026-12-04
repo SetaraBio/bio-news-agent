@@ -45,6 +45,7 @@ _GITHUB_API_BASE = "https://api.github.com"
 _MAX_ISSUE_BODY_CHARS = 65_000
 _PUBLISH_ATTEMPTS = 3
 _PUBLISH_RETRY_SECONDS = 15
+_GH_TIMEOUT_SECONDS = 60
 _GITHUB_SERVER_ERROR = re.compile(r"failed: 5\d\d\b|\bHTTP 5\d\d\b")
 _MAX_TITLE_STORY_CHARS = 100
 _MONTH_ABBREVS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -291,9 +292,14 @@ def _run_gh_json(
             capture_output=True,
             check=False,
             env=env,
+            timeout=_GH_TIMEOUT_SECONDS,
         )
     except FileNotFoundError as exc:
         raise RuntimeError(_MISSING_GITHUB_AUTH_MESSAGE) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"{error_prefix} failed: timed out after {_GH_TIMEOUT_SECONDS}s"
+        ) from exc
 
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "unknown gh error"
@@ -396,13 +402,17 @@ def _github_graphql_request_via_token(
     )
     try:
         with urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+            body = response.read()
     except HTTPError as exc:  # pragma: no cover - exercised via behavior, not exact body
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"GitHub GraphQL failed: {exc.code} {detail}") from exc
     except (URLError, TimeoutError) as exc:  # pragma: no cover - network dependent
         raise RuntimeError(f"GitHub GraphQL failed: {exc}") from exc
 
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except ValueError as exc:
+        raise RuntimeError("GitHub GraphQL returned invalid JSON") from exc
     if not isinstance(payload, dict):
         raise RuntimeError("Unexpected GitHub GraphQL response")
     if payload.get("errors"):

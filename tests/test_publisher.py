@@ -513,7 +513,9 @@ def test_check_issue_status_falls_back_to_gh_cli(monkeypatch):
     monkeypatch.setenv("GITHUB_REPOSITORY", "ActioBio/bio-news-agent")
     _freeze_now(monkeypatch)
 
-    def fake_run(command, input=None, text=None, capture_output=None, check=None, env=None):
+    def fake_run(
+        command, input=None, text=None, capture_output=None, check=None, env=None, timeout=None
+    ):
         assert command == [
             "gh",
             "issue",
@@ -558,7 +560,9 @@ def test_publish_issue_uses_gh_cli_when_no_token(tmp_path, monkeypatch):
 
     calls: list[tuple[list[str], str | None]] = []
 
-    def fake_run(command, input=None, text=None, capture_output=None, check=None, env=None):
+    def fake_run(
+        command, input=None, text=None, capture_output=None, check=None, env=None, timeout=None
+    ):
         calls.append((command, input))
         if command[:3] == ["gh", "issue", "list"]:
             return subprocess.CompletedProcess(command, 0, stdout="[]", stderr="")
@@ -589,7 +593,9 @@ def test_github_api_request_via_gh_strips_token_env(monkeypatch):
 
     captured_env = {}
 
-    def fake_run(command, input=None, text=None, capture_output=None, check=None, env=None):
+    def fake_run(
+        command, input=None, text=None, capture_output=None, check=None, env=None, timeout=None
+    ):
         nonlocal captured_env
         captured_env = env or {}
         return subprocess.CompletedProcess(command, 0, stdout="[]", stderr="")
@@ -936,6 +942,33 @@ def test_github_graphql_request_via_token_wraps_timeout(monkeypatch):
         assert "GitHub GraphQL failed: timed out" in str(exc)
     else:
         raise AssertionError("expected RuntimeError")
+
+
+def test_gh_call_is_time_bounded_and_reports_a_timeout(monkeypatch):
+    seen: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 0))
+
+    monkeypatch.setattr(publisher.subprocess, "run", fake_run)
+
+    with pytest.raises(RuntimeError, match="GitHub issue list failed: timed out after 60s"):
+        publisher._list_open_issues_via_gh("o", "r")
+    assert seen.get("timeout") == 60
+
+
+def test_github_graphql_request_via_token_rejects_a_non_json_body(monkeypatch):
+    monkeypatch.setattr(
+        publisher,
+        "urlopen",
+        lambda request, timeout=30: _FakeResponse(b"<html>Bad Gateway</html>"),
+    )
+
+    with pytest.raises(RuntimeError, match="GitHub GraphQL returned invalid JSON"):
+        publisher._github_graphql_request_via_token(
+            "query { viewer { login } }", {}, token="test-token"
+        )
 
 
 def test_local_runs_target_the_renamed_repository(monkeypatch):
