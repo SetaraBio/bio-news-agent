@@ -244,3 +244,23 @@ def test_malformed_api_response_uses_existing_local_fallback(case, monkeypatch, 
     assert "API replacement" not in result["markdown"]
     assert (tmp_path / "news.md").read_text(encoding="utf-8") == result["markdown"]
     assert len(calls) == (1 if case.startswith("dedupe-") else 2)
+
+
+def test_enrichment_prompt_does_not_ask_for_unrendered_summaries(monkeypatch):
+    prompts = []
+
+    def respond(_client, prompt):
+        prompts.append(prompt)
+        return json.dumps({"items": [{"item_id": "g1i1"}], "off_topic_ids": []})
+
+    monkeypatch.setattr(graph, "_chat_completion_text", respond)
+    monkeypatch.setattr(graph, "node_collect", lambda _state: {"items": [_item(0)]})
+    monkeypatch.setattr(graph, "node_filter", lambda state: state)
+
+    graph.build_graph().invoke({"items": []})
+
+    [prompt] = prompts
+    instructions = prompt.split("Input JSON:")[0]
+    assert "short_title" in instructions
+    assert "summary_line" not in instructions
+    assert "executive_summary" not in instructions

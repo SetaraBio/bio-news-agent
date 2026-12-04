@@ -82,7 +82,6 @@ Agent decisions should use this JSON shape:
   "schema_version": 2,
   "kind": "bio-news-agent.decisions",
   "snapshot_id": "sha256:<copy exactly from digest-candidates.json>",
-  "executive_summary": "2-3 sentence overview of today's biotech/pharma news.",
   "top_stories": ["g1i1"],
   "groups": []
 }
@@ -95,7 +94,6 @@ The empty `groups` skeleton above is valid only for a candidate snapshot with no
   "schema_version": 2,
   "kind": "bio-news-agent.decisions",
   "snapshot_id": "sha256:<copy exactly from digest-candidates.json>",
-  "executive_summary": "2-3 sentence overview of today's biotech/pharma news.",
   "top_stories": ["g1i1"],
   "groups": [
     {
@@ -107,7 +105,6 @@ The empty `groups` skeleton above is valid only for a candidate snapshot with no
           "duplicate_ids": [],
           "category": "Clinical & Research",
           "short_title": "Pfizer posts oncology trial results",
-          "summary_line": "Why this matters in one sentence.",
           "tier": "high"
         }
       ]
@@ -121,7 +118,6 @@ The empty `groups` skeleton above is valid only for a candidate snapshot with no
           "duplicate_ids": ["g2i2"],
           "category": "Regulatory & FDA",
           "short_title": "FDA updates gene therapy guidance",
-          "summary_line": "Why this matters in one sentence.",
           "tier": "normal"
         }
       ]
@@ -145,7 +141,7 @@ Use a canonical category from the candidate snapshot and a `tier` of `high` or `
 
 The resolved `coverage_sources` list contains additional distinct sources, excluding the kept source. Source labels have leading, trailing, and repeated whitespace normalized and are compared case-insensitively; empty labels are ignored and the first normalized display spelling is preserved. Coverage counts used in rendering, ranking, and API enrichment represent distinct source/newsroom labels, not the number of URLs. Publisher aliases are not merged.
 
-`keep_id` always refers to one item id from a candidate group. Use `off_topic_ids` for items that should not appear in the digest. `summary_line` and `executive_summary` are kept as decision metadata and are not rendered in the issue body. The published issue title appends the leading top story, e.g. `Biotech / Pharma Headlines - Jun 12: MHRA approves oral GLP-1 for weight loss`, while same-day deduplication matches on the `ai-digest` label and creation date rather than the title.
+`keep_id` always refers to one item id from a candidate group. Use `off_topic_ids` for items that should not appear in the digest. Decisions may still carry `summary_line` and `executive_summary`; they are accepted but never rendered, so neither the agent nor the API fallback needs to write them. The published issue title appends the leading top story, e.g. `Biotech / Pharma Headlines - Jun 12: MHRA approves oral GLP-1 for weight loss`, while same-day deduplication matches on the `ai-digest` label and creation date rather than the title.
 
 By default, `Company News` is capped to the top 3 ranked items to keep the daily digest quick to scan.
 

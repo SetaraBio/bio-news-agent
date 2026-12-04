@@ -1505,16 +1505,13 @@ Rules:
 - For each retained item, assign exactly one category from this list:
 {categories_str}
 - For each retained item, provide a short_title of {_SHORT_TITLE_MAX_WORDS} words or fewer.
-- For each retained item, provide a summary_line: one plain-English sentence explaining why a general reader should care about this story.
 - For each retained item, assign a tier: "high" if the story has broad impact, strong novelty, solid evidence, or high practical relevance; otherwise "normal".
 - Use source_role, feed_mode, and coverage_count as signals for authority and importance.
 - Discovery-only items are supporting signals. Do not prioritize them over core items in top_stories when a core item covers the same event.
-- Write an executive_summary: 2-3 sentences capturing the day's most important biotech/pharma themes.
 - Pick up to 3 most significant item_ids as top_stories, drawn from high-tier items when possible.
 
 Return JSON only with this schema:
 {{
-  "executive_summary": "2-3 sentence overview of today's biotech news.",
   "top_stories": ["g1i1"],
   "off_topic_ids": ["g2i1"],
   "items": [
@@ -1522,7 +1519,6 @@ Return JSON only with this schema:
       "item_id": "g1i1",
       "category": "Clinical & Research",
       "short_title": "Example short title",
-      "summary_line": "Why this matters in one sentence.",
       "tier": "high"
     }}
   ]

@@ -61,7 +61,6 @@
 - If binding or exhaustive validation fails, stop before dispatch; never repair the decisions with local passthrough.
 - `clusters`: duplicate groups with `keep_id` and `duplicate_ids`
 - `top_stories`: omit or use `[]` for automatic selection; otherwise supply unique strings naming your requested `keep_id` values, before internal promotion. Duplicate/off-topic IDs, URLs, and malformed values are rejected.
-- `executive_summary`
 - `off_topic_ids`
 
 ## Generated Files
