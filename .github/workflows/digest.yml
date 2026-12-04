@@ -21,16 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: src
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
       GITHUB_TOKEN: ${{ github.token }}
       DIGEST_OUTPUT_FILE: news.md
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Freeze Eastern publication date
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const digestDate = new Date().toLocaleDateString('en-CA', {
@@ -41,7 +39,7 @@ jobs:
       - name: Skip if today's digest already exists
         if: github.event_name == 'schedule'
         id: preflight
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             // Keep this aligned with src/publisher.py's America/New_York issue-date rule.
@@ -103,7 +101,9 @@ jobs:
       
       - name: Install uv
         if: steps.preflight.outputs.should_skip != 'true'
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
         
       - name: Set up Python 3.12
         if: steps.preflight.outputs.should_skip != 'true'
@@ -115,6 +115,8 @@ jobs:
 
       - name: Validate required secrets
         if: steps.preflight.outputs.should_skip != 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           if [ -z "${OPENAI_API_KEY}" ]; then
             echo "Missing OPENAI_API_KEY secret." >&2
@@ -123,6 +125,8 @@ jobs:
         
       - name: Build digest with LangGraph
         if: steps.preflight.outputs.should_skip != 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: uv run python src/main.py
 
       - name: Create or update issue

@@ -151,3 +151,13 @@ def test_legacy_bio_schedule_remains_1230_eastern():
     assert triggers["schedule"] == [
         {"cron": "30 12 * * *", "timezone": "America/New_York"}
     ]
+
+
+def test_api_key_reaches_only_the_steps_that_need_it():
+    job = _workflow("digest.yml")["jobs"]["digest"]
+
+    assert "OPENAI_API_KEY" not in job["env"]
+    # The model comes from code only; a workflow-level override would silently win.
+    assert "OPENAI_MODEL" not in str(job)
+    keyed = [step["name"] for step in job["steps"] if "OPENAI_API_KEY" in step.get("env", {})]
+    assert keyed == ["Validate required secrets", "Build digest with LangGraph"]

@@ -36,10 +36,12 @@ jobs:
       DIGEST_ISSUE_TITLE_OVERRIDE: ${{ inputs.issue_title }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
 
       - name: Set up Python 3.12
         run: uv python install 3.12
