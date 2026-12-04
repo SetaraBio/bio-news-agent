@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import logging
 import os
 import re
 import subprocess
@@ -14,6 +15,8 @@ from typing import Any, Callable, Literal, TypeVar, TypedDict
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
+
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_fixed
 
 try:
     from config import (
@@ -36,8 +39,13 @@ except ModuleNotFoundError:  # pragma: no cover - module execution fallback
         resolve_repo_output_file,
     )
 
+logger = logging.getLogger(__name__)
+
 _GITHUB_API_BASE = "https://api.github.com"
 _MAX_ISSUE_BODY_CHARS = 65_000
+_PUBLISH_ATTEMPTS = 3
+_PUBLISH_RETRY_SECONDS = 15
+_GITHUB_SERVER_ERROR = re.compile(r"failed: 5\d\d\b|\bHTTP 5\d\d\b")
 _MAX_TITLE_STORY_CHARS = 100
 _MONTH_ABBREVS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _TOP_STORY_LINE_PATTERN = re.compile(r"^- \*\*\[(.+?)\]\(", re.MULTILINE)
@@ -521,12 +529,42 @@ def _issue_has_label(issue: dict[str, Any], label_name: str) -> bool:
     return False
 
 
+def _is_github_server_error(exc: BaseException) -> bool:
+    return isinstance(exc, RuntimeError) and bool(_GITHUB_SERVER_ERROR.search(str(exc)))
+
+
+def _log_publish_retry(retry_state) -> None:
+    exc = retry_state.outcome.exception() if retry_state.outcome else None
+    logger.warning(
+        "Issue publish attempt %s failed, retrying: %s",
+        retry_state.attempt_number,
+        exc,
+    )
+
+
 def publish_issue(news_file: Path | None = None) -> PublishResult:
     digest_date = _publication_date(
         required=os.getenv("GITHUB_ACTIONS", "").strip().lower() == "true"
     )
     digest_body = _read_digest_body(news_file or _NEWS_FILE)
     issue_title = _issue_title_for_body(digest_body, digest_date)
+    return _create_or_update_issue(digest_date, digest_body, issue_title)
+
+
+# Each attempt repeats the issue lookup, so a create that GitHub stored before
+# answering 5xx is updated on retry instead of duplicated.
+@retry(
+    stop=stop_after_attempt(_PUBLISH_ATTEMPTS),
+    wait=wait_fixed(_PUBLISH_RETRY_SECONDS),
+    retry=retry_if_exception(_is_github_server_error),
+    before_sleep=_log_publish_retry,
+    reraise=True,
+)
+def _create_or_update_issue(
+    digest_date: date,
+    digest_body: str,
+    issue_title: str,
+) -> PublishResult:
     issue_status = check_issue_status(digest_date)
     owner, repo = _get_repo_owner_name()
     # The issue lookup can cross midnight; check again before starting any write.

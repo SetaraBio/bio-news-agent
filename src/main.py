@@ -32,6 +32,7 @@ _TRANSIENT_ISSUE_ERROR_MARKERS = (
     "api rate limit exceeded",
     "secondary rate limit",
     "rate limit",
+    "500",
     "502",
     "503",
     "504",

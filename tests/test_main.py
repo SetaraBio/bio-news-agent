@@ -30,6 +30,15 @@ def test_classify_issue_error_marks_transient_network_failure():
     assert retryable is True
 
 
+def test_classify_issue_error_marks_github_500_as_transient():
+    kind, retryable = main._classify_issue_error(
+        "GitHub GraphQL failed: 500 Internal Server Error"
+    )
+
+    assert kind == "transient"
+    assert retryable is True
+
+
 def test_classify_issue_error_marks_missing_auth_as_config():
     kind, retryable = main._classify_issue_error(
         "Missing DIGEST_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN for issue publishing"

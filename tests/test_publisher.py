@@ -291,6 +291,144 @@ def test_publish_issue_creates_new_issue(tmp_path, monkeypatch):
     ]
 
 
+_SERVER_ERROR = RuntimeError("GitHub API POST /repos/SetaraBio/bio-news-agent/issues failed: 500 ")
+
+
+def _prepare_retry_test(tmp_path, monkeypatch) -> tuple[Path, list[float]]:
+    news_file = tmp_path / "news.md"
+    news_file.write_text("hello world", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "SetaraBio/bio-news-agent")
+    _freeze_now(monkeypatch)
+    sleeps: list[float] = []
+    monkeypatch.setattr(publisher._create_or_update_issue.retry, "sleep", sleeps.append)
+    return news_file, sleeps
+
+
+def test_publish_issue_retries_after_github_server_error(tmp_path, monkeypatch):
+    news_file, sleeps = _prepare_retry_test(tmp_path, monkeypatch)
+    monkeypatch.setattr(publisher, "_list_open_issues", lambda owner, repo: [])
+    calls: list[str] = []
+
+    def fake_request(method: str, path: str, payload=None):
+        calls.append(method)
+        if len(calls) == 1:
+            raise _SERVER_ERROR
+        return {"number": 35}
+
+    monkeypatch.setattr(publisher, "_github_api_request", fake_request)
+
+    result = publisher.publish_issue(news_file)
+
+    assert result == {"action": "created", "issue_number": 35, "title": _BASE_TITLE}
+    assert calls == ["POST", "POST"]
+    assert sleeps == [15]
+
+
+def test_publish_issue_retry_updates_issue_stored_by_failed_create(tmp_path, monkeypatch):
+    news_file, sleeps = _prepare_retry_test(tmp_path, monkeypatch)
+    stored: list[dict[str, object]] = []
+    monkeypatch.setattr(publisher, "_list_open_issues", lambda owner, repo: list(stored))
+    calls: list[tuple[str, str]] = []
+
+    def fake_request(method: str, path: str, payload=None):
+        calls.append((method, path))
+        if method == "POST":
+            stored.append(
+                {"number": 35, "createdAt": _CREATED_TODAY, "labels": [{"name": "ai-digest"}]}
+            )
+            raise _SERVER_ERROR
+        return {"number": 35}
+
+    monkeypatch.setattr(publisher, "_github_api_request", fake_request)
+
+    result = publisher.publish_issue(news_file)
+
+    assert result == {"action": "updated", "issue_number": 35, "title": _BASE_TITLE}
+    assert calls == [
+        ("POST", "/repos/SetaraBio/bio-news-agent/issues"),
+        ("PATCH", "/repos/SetaraBio/bio-news-agent/issues/35"),
+    ]
+    assert sleeps == [15]
+
+
+def test_publish_issue_retry_rechecks_the_date_before_writing_again(tmp_path, monkeypatch):
+    news_file, sleeps = _prepare_retry_test(tmp_path, monkeypatch)
+    monkeypatch.setattr(publisher, "_list_open_issues", lambda owner, repo: [])
+    calls: list[str] = []
+
+    def fake_request(method: str, path: str, payload=None):
+        calls.append(method)
+        # Eastern midnight passes while the failed write is in flight.
+        monkeypatch.setattr(
+            publisher, "_utcnow", lambda: datetime(2026, 4, 14, 4, 0, tzinfo=timezone.utc)
+        )
+        raise _SERVER_ERROR
+
+    monkeypatch.setattr(publisher, "_github_api_request", fake_request)
+
+    with pytest.raises(RuntimeError, match="not today in America/New_York"):
+        publisher.publish_issue(news_file)
+
+    assert calls == ["POST"]
+    assert sleeps == [15]
+
+
+def test_publish_issue_does_not_retry_client_errors(tmp_path, monkeypatch):
+    news_file, sleeps = _prepare_retry_test(tmp_path, monkeypatch)
+    monkeypatch.setattr(publisher, "_list_open_issues", lambda owner, repo: [])
+    calls: list[str] = []
+
+    def fake_request(method: str, path: str, payload=None):
+        calls.append(method)
+        raise RuntimeError(f"GitHub API {method} {path} failed: 422 Validation Failed")
+
+    monkeypatch.setattr(publisher, "_github_api_request", fake_request)
+
+    with pytest.raises(RuntimeError, match="failed: 422"):
+        publisher.publish_issue(news_file)
+
+    assert calls == ["POST"]
+    assert sleeps == []
+
+
+def test_publish_issue_stops_after_three_server_errors(tmp_path, monkeypatch):
+    news_file, sleeps = _prepare_retry_test(tmp_path, monkeypatch)
+    monkeypatch.setattr(publisher, "_list_open_issues", lambda owner, repo: [])
+    calls: list[str] = []
+
+    def fake_request(method: str, path: str, payload=None):
+        calls.append(method)
+        raise _SERVER_ERROR
+
+    monkeypatch.setattr(publisher, "_github_api_request", fake_request)
+
+    with pytest.raises(RuntimeError, match="failed: 500"):
+        publisher.publish_issue(news_file)
+
+    assert calls == ["POST", "POST", "POST"]
+    assert sleeps == [15, 15]
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("GitHub API POST /repos/o/r/issues failed: 500 ", True),
+        ("GitHub API POST /repos/o/r/issues failed: 503 Service Unavailable", True),
+        ("GitHub GraphQL failed: 502 Bad Gateway", True),
+        ("GitHub gh api POST /repos/o/r/issues failed: gh: Server Error (HTTP 502)", True),
+        ("GitHub gh api POST /repos/o/r/issues failed: gh: HTTP 502", True),
+        ("GitHub issue list failed: HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)", True),
+        ("GitHub gh api POST /repos/o/r/issues failed: gh: Not Found (HTTP 404)", False),
+        ("GitHub API PATCH /repos/o/r/issues/512 failed: 401 Bad credentials", False),
+        ("GitHub API POST /repos/o/r/issues failed: 422 Validation Failed", False),
+        ("GitHub API POST /repos/o/r/issues failed: <urlopen error timed out>", False),
+    ],
+)
+def test_is_github_server_error_matches_only_5xx(message, expected):
+    assert publisher._is_github_server_error(RuntimeError(message)) is expected
+
+
 def test_publish_issue_creates_new_issue_with_top_story_title(tmp_path, monkeypatch):
     news_file = tmp_path / "news.md"
     news_file.write_text(_TOP_STORY_BODY, encoding="utf-8")
