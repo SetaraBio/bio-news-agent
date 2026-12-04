@@ -12,7 +12,8 @@ permissions:
 on:
   schedule:
     # The timezone removes DST drift; the preflight below handles delayed-run date boundaries.
-    - cron: "30 12 * * *"
+    # The 14:30 and 16:30 runs are backups: they skip once today's issue exists.
+    - cron: "30 12,14,16 * * *"
       timezone: "America/New_York"
   workflow_dispatch:
 
@@ -41,6 +42,8 @@ jobs:
         id: preflight
         uses: actions/github-script@v9
         with:
+          # GitHub answered this lookup with a 503 on Dec 1, 2026 and the day had no backup.
+          retries: 3
           script: |
             // Keep this aligned with src/publisher.py's America/New_York issue-date rule.
             const digestDate = value =>

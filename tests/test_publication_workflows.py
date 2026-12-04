@@ -144,12 +144,13 @@ def test_publication_receiver_remains_manual_only():
     assert set(_triggers(_workflow("publish-digest.yml"))) == {"workflow_dispatch"}
 
 
-def test_legacy_bio_schedule_remains_1230_eastern():
+def test_bio_schedule_runs_at_1230_1430_and_1630_eastern():
     triggers = _triggers(_workflow("digest.yml"))
 
     assert set(triggers) == {"schedule", "workflow_dispatch"}
+    # One failed run must not cost the day's backup: two later runs follow it.
     assert triggers["schedule"] == [
-        {"cron": "30 12 * * *", "timezone": "America/New_York"}
+        {"cron": "30 12,14,16 * * *", "timezone": "America/New_York"}
     ]
 
 
@@ -161,3 +162,10 @@ def test_api_key_reaches_only_the_steps_that_need_it():
     assert "OPENAI_MODEL" not in str(job)
     keyed = [step["name"] for step in job["steps"] if "OPENAI_API_KEY" in step.get("env", {})]
     assert keyed == ["Validate required secrets", "Build digest with LangGraph"]
+
+
+def test_preflight_retries_failed_github_requests():
+    steps = _workflow("digest.yml")["jobs"]["digest"]["steps"]
+    preflight = next(step for step in steps if step.get("id") == "preflight")
+
+    assert preflight["with"]["retries"] == 3
